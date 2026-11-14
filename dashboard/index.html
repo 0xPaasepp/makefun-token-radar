@@ -56,6 +56,7 @@
     from what tokens of similar protocols trade for per dollar of TVL — never a prediction that a token
     will launch. Click a row for its detail and farm plan; each detail says why that row ranks where
     it does, and the method panel at the bottom shows the whole pricing model.</p>
+    <div class="rising-strip" id="rising-strip" aria-label="Rising now"></div>
     <div class="table-wrap">
       <table id="board">
         <thead><tr>
@@ -64,6 +65,23 @@
           <th class="num" data-sort="age">Age</th><th class="num">Implied value</th><th>List</th>
         </tr></thead>
         <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="panel" id="rising-panel" aria-labelledby="rising-h">
+    <div class="panel-head">
+      <h2 id="rising-h">Rising — the early finds</h2>
+      <p id="rising-count" class="count"></p>
+    </div>
+    <p class="note">The ten small, young protocols growing fastest right now: under $100M of TVL, at most two
+    years old, ranked by their 7-day TVL change. A launch is worth finding before it exists, not after
+    the market has priced it — these are the rows to look at first, even when their implied value is
+    still small. Click a row for its detail and farm plan.</p>
+    <div class="table-wrap">
+      <table id="rising">
+        <thead><tr><th>#</th><th>Protocol</th><th>Category</th><th class="num">TVL</th><th class="num">7d</th><th class="num">Age</th><th class="num">Implied value</th><th>Why it is rising</th></tr></thead>
+        <tbody id="rising-rows"></tbody>
       </table>
     </div>
   </section>
@@ -84,6 +102,16 @@
       <table id="live">
         <thead><tr><th>Protocol</th><th>Category</th><th class="num">TVL</th><th class="num">Market cap</th><th class="num">Mcap / TVL</th></tr></thead>
         <tbody id="live-rows"></tbody>
+      </table>
+    </div>
+    <h3 class="subhead">Centralised exchanges — the exchange comparables</h3>
+    <p class="note">Exchanges trade too, and their market-cap-per-TVL ratios are the anchor the board's
+    exchange rows are priced from — listed here by name, so the anchor can be checked instead of taken
+    on trust. An exchange stays a launch candidate: an exchange can issue a token.</p>
+    <div class="table-wrap short">
+      <table id="live-cex">
+        <thead><tr><th>Protocol</th><th>Category</th><th class="num">TVL</th><th class="num">Market cap</th><th class="num">Mcap / TVL</th></tr></thead>
+        <tbody id="live-cex-rows"></tbody>
       </table>
     </div>
   </section>

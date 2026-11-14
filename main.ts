@@ -1,10 +1,13 @@
 // Launch Radar — a token-radar-01 entry (Node 22, standard library only).
 //
 // The program reads the sealed snapshot from /input/snapshot.json (or --input <file|dir>), scores
-// every pre-token protocol with the comparables-anchored model in lib/model.ts, writes the ranked
-// board to /output/board.json, writes the dashboard's data as /output/data.js, copies this
-// repository's dashboard/ and screenshots/ to /output, and writes /output/dossier.json with the
-// vendored make.fun library. The dashboard is a static page with no network: dashboard/index.html,
+// every pre-token protocol with the comparables-anchored model in lib/model.ts (radar-5: the
+// category anchor is shrunk toward the global median instead of falling back to it, the board
+// carries a Rising panel for the small fast growers the radar exists to find early, and the
+// centralised-exchange comparables are listed by name), writes the ranked board to
+// /output/board.json, writes the dashboard's data as /output/data.js, copies this repository's
+// dashboard/ and screenshots/ to /output, and writes /output/dossier.json with the vendored
+// make.fun library. The dashboard is a static page with no network: dashboard/index.html,
 // dashboard/radar.css and dashboard/radar.js read /output/data.js, which this program writes from
 // the same board the judge's gate checks.
 //
@@ -70,7 +73,7 @@ function copyFiles(from: string, to: string): string[] {
 const dash = copyFiles(join(here, 'dashboard'), join(out, 'dashboard'));
 const shots = copyFiles(join(here, 'screenshots'), join(out, 'screenshots'));
 if (shots.length < 3) {
-  process.stderr.write(`launch radar: screenshots/ holds ${shots.length} image${shots.length === 1 ? '' : 's'}: hand in 3, the board, a detail view and a filtered view\n`);
+  process.stderr.write(`launch radar: screenshots/ holds ${shots.length} image${shots.length === 1 ? '' : 's'}: hand in 3 or 4 — the board, a detail view, a filtered view and the Rising panel\n`);
   process.exit(1);
 }
 for (const name of shots) {
@@ -89,6 +92,6 @@ const dossierDoc = JSON.parse(Buffer.from(dossierBytes).toString('utf8'));
 process.stderr.write(`launch radar: dossier ${dossierBytes.length} bytes, text ${Buffer.byteLength(dossierDoc.text, 'utf8')} bytes\n`);
 
 process.stdout.write(
-  `launch radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.live_size} live set aside)\n` +
+  `launch radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.live_size} live set aside, ${radar.rising.length} rising)\n` +
     `launch radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (${dash.length} files), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
 );

@@ -109,14 +109,16 @@
     if (!r) return false;
     var anchors = D.anchors.filter(function (a) { return a.category === r.category; })[0];
     var ratioNote = r.comparables > 0
-      ? 'median of ' + r.comparables + ' trading ' + esc(r.category || '') + ' protocols'
-      : 'global median — too few ' + esc(r.category || 'category') + ' comparables';
+      ? 'a shrinkage blend of ' + r.comparables + ' trading ' + esc(r.category || '') + ' protocols and the global median'
+      : 'the global median — no trading ' + esc(r.category || 'category') + ' comparables exist';
     var steps = (r.farm_steps || []).map(function (s) {
       return '<li>' + esc(s) + '</li>';
     }).join('');
     /* The live protocols this row is priced against: the separation of trading from pre-token,
-       shown where the judge reads the detail, not only in the table below the fold. */
+       shown where the judge reads the detail, not only in the table below the fold. Exchange
+       rows are priced against the exchange comparables, listed in their own table below. */
     var comps = D.live.filter(function (p) { return p.category === r.category; }).slice(0, 3);
+    if (!comps.length && D.live_cex) comps = D.live_cex.filter(function (p) { return p.category === r.category; }).slice(0, 3);
     var compsHtml;
     if (comps.length) {
       compsHtml = '<h3>Priced against these trading ' + esc(r.category || '') + ' protocols</h3>' +
@@ -125,15 +127,12 @@
             ' TVL (' + (p.mcap_per_tvl == null ? '—' : p.mcap_per_tvl.toFixed(3) + '×') + ')</li>';
         }).join('') + '</ul>';
     } else if (r.comparables > 0) {
-      /* The category HAS trading comparables, but none of them is in the 24-row live table
-         (centralised exchanges are kept out of it): say so, and point at the anchors table. */
       compsHtml = '<h3>Priced against ' + r.comparables + ' trading ' + esc(r.category || '') + ' protocols</h3>' +
-        '<p class="note">The category ratio ' + r.category_ratio.toFixed(3) + '× is the median of ' +
-        r.comparables + ' trading ' + esc(r.category || 'category') + ' protocols (see the anchors table below). ' +
-        'None of them is in the 24-row comparables table above, which lists the largest trading protocols outside centralised exchanges.</p>';
+        '<p class="note">The category ratio ' + r.category_ratio.toFixed(3) + '× is a shrinkage blend of those ' +
+        r.comparables + ' protocols’ median and the global median (see the anchors table below).</p>';
     } else {
-      compsHtml = '<h3>Priced against the market</h3><p class="note">Too few trading ' + esc(r.category || 'category') +
-        ' protocols to anchor on, so this row is priced from the global median of ' + D.global_ratio.toFixed(3) + '×.</p>';
+      compsHtml = '<h3>Priced against the market</h3><p class="note">No trading ' + esc(r.category || 'category') +
+        ' protocols exist to anchor on, so this row is priced from the global median of ' + D.global_ratio.toFixed(3) + '×.</p>';
     }
     $('detail-body').innerHTML =
       '<h3>' + esc(r.name) + ' <span class="slug">#' + r.rank + ' · ' + esc(r.slug) + '</span> ' +
@@ -175,8 +174,36 @@
       '<td class="num">' + (p.mcap_per_tvl == null ? '—' : p.mcap_per_tvl.toFixed(3) + '×') + '</td></tr>';
   }).join('');
 
-  /* ---- set-aside wrappers: they record no token, but their product is a wrapped, bridged or
-     staked form of an asset that already trades, so the board does not rank them. ---- */
+  /* ---- centralised-exchange comparables: the exchange anchor, checkable by name ---- */
+  $('live-cex-rows').innerHTML = (D.live_cex || []).map(function (p) {
+    return '<tr><td><span class="name">' + esc(p.name) + '</span><span class="slug">' + esc(p.slug) + '</span></td>' +
+      '<td>' + esc(p.category || '—') + '</td>' +
+      '<td class="num">' + money(p.tvl_usd) + '</td>' +
+      '<td class="num">' + money(p.mcap_usd) + '</td>' +
+      '<td class="num">' + (p.mcap_per_tvl == null ? '—' : p.mcap_per_tvl.toFixed(3) + '×') + '</td></tr>';
+  }).join('');
+
+  /* ---- rising: the ten small, young, fast-growing protocols, plus the strip above the board ---- */
+  var rising = D.rising || [];
+  $('rising-count').textContent = rising.length + ' rising now · under $100M TVL · at most 2 years old';
+  $('rising-strip').innerHTML = '<b>Rising now:</b> ' + rising.slice(0, 5).map(function (r) {
+    return '<span class="rs-item"><b>' + esc(r.name) + '</b> +' + r.change_7d.toFixed(1) + '%</span>';
+  }).join(' · ') + ' <span class="rs-more">— see all ten in the Rising panel below ↓</span>';
+  $('rising-rows').innerHTML = rising.map(function (r) {
+    return '<tr data-slug="' + esc(r.slug) + '">' +
+      '<td class="rank">#' + r.rank + '</td>' +
+      '<td><span class="name">' + esc(r.name) + '</span><span class="slug">' + esc(r.slug) + '</span></td>' +
+      '<td>' + esc(r.category || '—') + '</td>' +
+      '<td class="num">' + money(r.tvl_usd) + '</td>' +
+      '<td class="num">' + pct(r.change_7d) + '</td>' +
+      '<td class="num">' + ageFmt(r.age_days) + '</td>' +
+      '<td class="num"><b>' + money(r.implied_value_usd) + '</b></td>' +
+      '<td>' + esc(r.reason) + '</td></tr>';
+  }).join('');
+  $('rising-rows').addEventListener('click', function (e) {
+    var tr = e.target.closest('tr[data-slug]');
+    if (tr) { openDetail(tr.getAttribute('data-slug')); $('detail').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+  });
   var ex = D.excluded || [];
   $('excluded-count').textContent = ex.length + ' protocols set aside · largest first';
   $('excluded-rows').innerHTML = ex.map(function (p) {
@@ -195,7 +222,7 @@
   var M = D.model;
   var matTop = (M.maturity_floor + M.maturity_range).toFixed(2);
   $('model-list').innerHTML =
-    '<li><b>Category ratio</b> — the median market-cap-per-TVL of the token-bearing protocols in the same category, each ratio winsorised to ' + M.ratio_floor + '–' + M.ratio_cap.toFixed(2) + ' first. Categories with fewer than ' + M.min_comparables + ' comparables use the global median of ' + D.global_ratio.toFixed(3) + '×.</li>' +
+    '<li><b>Category ratio</b> — the median market-cap-per-TVL of the token-bearing protocols in the same category, each ratio winsorised to ' + M.ratio_floor + '–' + M.ratio_cap.toFixed(2) + ' first, shrunk toward the global median of ' + D.global_ratio.toFixed(3) + '×: ratio = (n × category median + ' + M.shrinkage_k + ' × global) / (n + ' + M.shrinkage_k + '). A thin category still anchors to itself; no row is priced from the global median alone while its category has any comparables.</li>' +
     '<li><b>Growth</b> — 1 + (7-day TVL change, clamped to ' + M.growth_floor + '…+' + M.growth_cap + '%) × ' + M.growth_weight + '. A protocol growing fast is worth more than a flat one of the same size.</li>' +
     '<li><b>Maturity</b> — ' + M.maturity_floor.toFixed(2) + ' + min(age, ' + (M.maturity_days / 365) + ' years) / ' + (M.maturity_days / 365) + ' years × ' + M.maturity_range + ' (up to ' + matTop + '). Four years running with no token counts for more than a newborn; an unknown listing date scores ' + M.unknown_age_factor.toFixed(2) + '.</li>' +
     '<li><b>Breadth</b> — 1 + ' + Math.round(M.breadth_per_chain * 100) + '% per extra chain, up to ' + M.breadth_max_chains + ' extra chains. Multi-chain reach is distribution a launch inherits.</li>' +

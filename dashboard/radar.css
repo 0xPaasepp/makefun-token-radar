@@ -100,6 +100,16 @@ tbody tr.sel { background: #22301a; box-shadow: inset 3px 0 0 var(--lime); }
 .badge.watch { background: #2b2a12; color: var(--amber); border: 1px solid #5a4d16; }
 .badge.early { background: #12233a; color: #7cc4ff; border: 1px solid #24486e; }
 
+.rising-strip {
+  display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: baseline;
+  margin: 0 0 14px; padding: 10px 12px; background: var(--panel2);
+  border: 1px solid var(--line); border-left: 3px solid var(--lime);
+  border-radius: 8px; font-size: 13.5px; color: var(--ink);
+}
+.rising-strip b { color: var(--lime); }
+.rs-item { white-space: nowrap; }
+.rs-more { color: var(--muted); }
+.subhead { margin: 16px 0 4px; font-size: 15px; }
 .detail { border-color: var(--lime-dim); }
 .detail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 12px 0; }
 .stat-card { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }

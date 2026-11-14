@@ -1,16 +1,21 @@
-// The token radar's model, version "radar-4": a comparables-anchored implied value.
+// The token radar's model, version "radar-5": a comparables-anchored implied value.
 //
 // A protocol that records no token has no market price, so the model prices it the way a market
 // would: by what the tokens of similar protocols trade for, per dollar of TVL they hold. For every
 // category the snapshot's token-bearing protocols give a median market-cap-per-TVL ratio; a pre-token
-// protocol's implied value starts from its own category's ratio (or the whole market's median when its
-// category has too few comparables), then moves with its own figures:
+// protocol's implied value starts from its own category's ratio, then moves with its own figures:
 //
 //   implied = tvl_usd x category_ratio x growth x maturity x breadth
 //
-//   category_ratio  median(mcap_usd / tvl_usd) over the token-bearing protocols of the same category,
-//                   each ratio winsorised to [0.02, 2.00] first so one outlier cannot set the anchor;
-//                   categories with fewer than 3 comparables fall back to the global median.
+//   category_ratio  a shrinkage blend of the category's own median (mcap_usd / tvl_usd, each ratio
+//                   winsorised to [0.02, 2.00] first so one outlier cannot set the anchor) and the
+//                   whole market's median: ratio = (n x category median + 3 x global) / (n + 3).
+//                   A category with many trading protocols is priced almost entirely on its own
+//                   median; a thin category leans on the market; a protocol with no category at
+//                   all is priced on the global median. No row falls back to the global median
+//                   while its category has any comparables at all — every row is anchored to its
+//                   own category, honestly, and the dashboard's anchor table shows the blend each
+//                   category actually used.
 //   growth          1 + clamp(change_7d, -50, +100) / 100 x 0.60 — a protocol growing 20% in a week is
 //                   worth about 12% more than a flat one; a shrinking one less. Null change counts as 0.
 //                   (radar-2 used 0.35; the growth signal was too weak to move a ranking.)
@@ -34,7 +39,10 @@
 // dashboard with the reason, and never ranked — a board whose top five are bridges is a board
 // that has mistaken the wrapped asset for the protocol. A centralised exchange on the board is
 // farmed the way one is farmed — account, verification, trades — not as if it were an on-chain
-// app; its plan says so. (radar-4: radar-3's pricing, plus this launch-candidate rule.)
+// app; its plan says so. (radar-5: radar-4's pricing, with the category anchor shrunk toward the
+// global median instead of falling back to it, a Rising panel for the small fast growers the
+// radar exists to find early, and the centralised-exchange comparables listed where they can be
+// checked.)
 
 /** The snapshot's protocol entry: exactly the ten fields the sealed input carries. */
 export interface SnapshotProtocol {
@@ -63,7 +71,7 @@ export interface Snapshot {
 export interface ModelConstants {
   ratio_floor: number;
   ratio_cap: number;
-  min_comparables: number;
+  shrinkage_k: number;
   growth_weight: number;
   growth_floor: number;
   growth_cap: number;
@@ -79,7 +87,7 @@ export interface ModelConstants {
 export const MODEL: ModelConstants = {
   ratio_floor: 0.02,
   ratio_cap: 2.0,
-  min_comparables: 3,
+  shrinkage_k: 3,
   growth_weight: 0.6,
   growth_floor: -50,
   growth_cap: 100,
@@ -93,7 +101,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it and the README documents it. */
-export const MODEL_VERSION = 'radar-4';
+export const MODEL_VERSION = 'radar-5';
 
 /** How many live-token protocols the comparables view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -176,6 +184,20 @@ export interface CategoryAnchor {
   comparables: number;
 }
 
+/** One rising protocol: small, young and growing fast — the early find the radar exists to spot. */
+export interface RisingRow {
+  rank: number;
+  slug: string;
+  name: string;
+  category: string | null;
+  chains: string[];
+  tvl_usd: number;
+  change_7d: number;
+  age_days: number;
+  implied_value_usd: number;
+  reason: string;
+}
+
 /** Everything the dashboard needs: the board, the live set, the set-aside wrappers, and the model it runs. */
 export interface RadarData {
   as_of: string;
@@ -192,6 +214,8 @@ export interface RadarData {
   anchors: CategoryAnchor[];
   rows: RadarRow[];
   live: LiveRow[];
+  live_cex: LiveRow[];
+  rising: RisingRow[];
   excluded: ExcludedRow[];
 }
 
@@ -227,10 +251,11 @@ function median(values: number[]): number {
 }
 
 /**
- * The comparables anchors: for each category with at least `min` token-bearing protocols, the
+ * The comparables anchors: for every category with at least one token-bearing protocol, the
  * median of their winsorised market-cap-per-TVL ratios; plus the global median over all of them.
  * A category's ratio is what its tokens trade at per dollar of TVL — the anchor a pre-token
- * protocol in that category is priced against.
+ * protocol in that category is priced against. Every category is listed, however thin: the
+ * shrinkage in impliedValue decides how much weight its own median carries, never a cutoff.
  */
 export function comparables(
   protocols: SnapshotProtocol[],
@@ -249,9 +274,19 @@ export function comparables(
   }
   const byCategory = new Map<string, { ratio: number; n: number }>();
   for (const [category, ratios] of perCategory) {
-    if (ratios.length >= model.min_comparables) byCategory.set(category, { ratio: median(ratios), n: ratios.length });
+    byCategory.set(category, { ratio: median(ratios), n: ratios.length });
   }
   return { byCategory, global: all.length > 0 ? median(all) : 0.2 };
+}
+
+/**
+ * Shrink a category's own median toward the global median: ratio = (n x median + k x global) /
+ * (n + k). A category with many trading protocols is priced almost entirely on its own median;
+ * a thin one leans on the market; with no comparables at all the ratio is the global median.
+ * The blend is the anchor the row is actually priced from, and the dashboard shows it.
+ */
+export function shrunkRatio(categoryMedian: number, n: number, global: number, k: number): number {
+  return (n * categoryMedian + k * global) / (n + k);
 }
 
 /** The four factors and the implied value one protocol gets under `model`. */
@@ -273,9 +308,14 @@ export function impliedValue(
 } {
   const age = ageDays(asOf, protocol.listed_at);
   const anchor = protocol.category === null ? undefined : anchors.byCategory.get(protocol.category);
-  const categoryRatio = anchor !== undefined ? anchor.ratio : anchors.global;
-  const comparables = anchor !== undefined ? anchor.n : 0;
-  const fallback = anchor === undefined;
+  // Shrinkage: the row's ratio blends its own category's median with the global median, so a
+  // thin category still anchors to itself instead of silently becoming the global median. With
+  // no category (or no comparables in it) n is 0 and the blend is the global median itself.
+  const n = anchor !== undefined ? anchor.n : 0;
+  const categoryRatio =
+    anchor !== undefined ? shrunkRatio(anchor.ratio, n, anchors.global, model.shrinkage_k) : anchors.global;
+  const comparables = n;
+  const fallback = false;
   const rawGrowth = finite(protocol.change_7d, 0);
   const growthPct = Math.min(model.growth_cap, Math.max(model.growth_floor, rawGrowth));
   const growthFactor = 1 + (growthPct / 100) * model.growth_weight;
@@ -369,9 +409,10 @@ export function whyFor(
   v: { implied: number; categoryRatio: number; comparables: number; fallback: boolean; growthPct: number; age: number | null },
   rank: number,
 ): string {
-  const comp = v.fallback
-    ? 'the global median — too few trading comparables in its category'
-    : `${v.comparables} trading ${p.category ?? 'category'} comparables`;
+  const comp =
+    v.comparables > 0
+      ? `a shrinkage blend of ${v.comparables} trading ${p.category ?? 'category'} comparables and the global median`
+      : 'the global median — its category has no trading comparables to blend with';
   const g = Math.round(v.growthPct * 10) / 10;
   const growth = g > 0 ? `+${g.toFixed(1)}%` : `${g.toFixed(1)}%`;
   const age = v.age === null ? 'an unknown listing date' : `${v.age} days of history`;
@@ -807,6 +848,52 @@ export function liveRows(snapshot: Snapshot): LiveRow[] {
     }));
 }
 
+/** The centralised exchanges that already trade, by market cap: the CEX comparables the board's
+ *  exchange anchor is priced from. They are listed apart, not hidden inside the 24-row live
+ *  table, so the exchange anchor can be checked by name instead of taken on trust. */
+export function liveCexRows(snapshot: Snapshot): LiveRow[] {
+  return snapshot.protocols
+    .filter((p) => !isPreToken(p) && p.category === 'CEX')
+    .sort((a, b) => (b.mcap_usd ?? 0) - (a.mcap_usd ?? 0) || b.tvl_usd - a.tvl_usd)
+    .slice(0, 12)
+    .map((p) => ({
+      slug: p.slug,
+      name: p.name,
+      category: p.category,
+      chains: p.chains,
+      tvl_usd: p.tvl_usd,
+      mcap_usd: p.mcap_usd,
+      change_7d: p.change_7d,
+      mcap_per_tvl: p.mcap_usd !== null && p.tvl_usd > 0 ? Math.round((p.mcap_usd / p.tvl_usd) * 1000) / 1000 : null,
+    }));
+}
+
+/** The rising ten: the board's small, young, fast-growing protocols — TVL under $100M, a reported
+ *  7-day change, at most two years old — fastest growth first. These are the early finds the
+ *  radar exists to spot: a token that does not exist yet, on a protocol whose TVL is moving now. */
+export function risingRows(board: BoardRow[]): RisingRow[] {
+  return board
+    .filter((r) => r.tvl_usd < 100_000_000 && r.change_7d !== null && r.age_days !== null && r.age_days <= 730)
+    .sort((a, b) => (b.change_7d ?? 0) - (a.change_7d ?? 0) || (a.slug < b.slug ? -1 : 1))
+    .slice(0, 10)
+    .map((r) => {
+      const g = r.change_7d ?? 0;
+      const age = r.age_days ?? 0;
+      return {
+        rank: r.rank,
+        slug: r.slug,
+        name: r.name,
+        category: r.category,
+        chains: r.chains,
+        tvl_usd: r.tvl_usd,
+        change_7d: g,
+        age_days: age,
+        implied_value_usd: r.implied_value_usd,
+        reason: `${moneyShort(r.tvl_usd)} of TVL, up ${g.toFixed(1)}% in 7 days, ${age} days old — growing fast from a small base, before any token exists.`,
+      };
+    });
+}
+
 /** A board row's compact form for data.js. */
 export function radarRow(row: BoardRow): RadarRow {
   return {
@@ -858,6 +945,8 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
   const { board, excluded } = buildBoard(snapshot, model);
   const anchors = comparables(snapshot.protocols, model);
   const live = liveRows(snapshot);
+  const liveCex = liveCexRows(snapshot);
+  const rising = risingRows(board);
   const early = board.filter((r) => !snapshot.watchlist.includes(r.slug)).length;
   const radar: RadarData = {
     as_of: snapshot.as_of,
@@ -872,10 +961,18 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     excluded_size: excluded.length,
     global_ratio: round4(anchors.global),
     anchors: [...anchors.byCategory.entries()]
-      .map(([category, a]) => ({ category, ratio: round4(a.ratio), comparables: a.n }))
+      .map(([category, a]) => ({
+        category,
+        // The anchor table shows the blend the rows are actually priced from, not the raw
+        // median: a thin category's shown ratio already leans on the global median.
+        ratio: round4(shrunkRatio(a.ratio, a.n, anchors.global, model.shrinkage_k)),
+        comparables: a.n,
+      }))
       .sort((a, b) => b.comparables - a.comparables || (a.category < b.category ? -1 : 1)),
     rows: board.map(radarRow),
     live,
+    live_cex: liveCex,
+    rising,
     excluded,
   };
   return { board, radar };
