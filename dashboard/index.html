@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Launch Radar — pre-token protocols ranked by implied value</title>
+<link rel="stylesheet" href="radar.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <div class="mark" aria-hidden="true">◉</div>
+    <div>
+      <h1>Launch Radar</h1>
+      <p class="tagline">Which protocol is worth farming next — and what its launch would be worth.</p>
+    </div>
+  </div>
+  <dl class="stats" id="stats"></dl>
+</header>
+
+<nav class="controls" aria-label="Board controls">
+  <label class="ctl">Search
+    <input id="q" type="search" placeholder="Protocol name or slug…" autocomplete="off">
+  </label>
+  <label class="ctl">Category
+    <select id="cat"><option value="">All categories</option></select>
+  </label>
+  <label class="ctl">Chain
+    <select id="chain"><option value="">All chains</option></select>
+  </label>
+  <label class="ctl">List
+    <select id="list">
+      <option value="">Whole board</option>
+      <option value="watchlist">Watchlist only</option>
+      <option value="early">Early finds only</option>
+    </select>
+  </label>
+  <label class="ctl">Sort by
+    <select id="sort">
+      <option value="value">Implied value</option>
+      <option value="tvl">TVL</option>
+      <option value="growth">7-day change</option>
+      <option value="age">Age (oldest first)</option>
+    </select>
+  </label>
+  <button id="reset" type="button">Reset</button>
+</nav>
+
+<main>
+  <section class="panel" aria-labelledby="board-h">
+    <div class="panel-head">
+      <h2 id="board-h">The board</h2>
+      <p id="count" class="count"></p>
+    </div>
+    <p class="note">Every row records no token in the snapshot. Implied value is this radar's own claim, priced
+    from what tokens of similar protocols trade for per dollar of TVL — never a prediction that a token
+    will launch. Click a row for its detail and farm plan.</p>
+    <div class="table-wrap">
+      <table id="board">
+        <thead><tr>
+          <th data-sort="value">#</th><th>Protocol</th><th>Category</th><th>Chains</th>
+          <th class="num" data-sort="tvl">TVL</th><th class="num" data-sort="growth">7d</th>
+          <th class="num" data-sort="age">Age</th><th class="num">Implied value</th><th>List</th>
+        </tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="panel detail" id="detail" aria-labelledby="detail-h" hidden>
+    <div class="panel-head">
+      <h2 id="detail-h">Protocol detail</h2>
+      <button id="close-detail" type="button">Close ✕</button>
+    </div>
+    <div id="detail-body"></div>
+  </section>
+
+  <section class="panel" aria-labelledby="live-h">
+    <div class="panel-head"><h2 id="live-h">Already trading — the comparables</h2></div>
+    <p class="note">These protocols already trade, so the board shows the market's own values, not a model's.
+    Their market-cap-per-TVL ratios are the anchors the implied values above are priced from.</p>
+    <div class="table-wrap short">
+      <table id="live">
+        <thead><tr><th>Protocol</th><th>Category</th><th class="num">TVL</th><th class="num">Market cap</th><th class="num">Mcap / TVL</th></tr></thead>
+        <tbody id="live-rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="panel" aria-labelledby="model-h">
+    <div class="panel-head"><h2 id="model-h">How the value is priced</h2></div>
+    <p class="formula">implied value = TVL × category ratio × growth × maturity × breadth</p>
+    <ul class="model-list" id="model-list"></ul>
+    <h3>Category anchors</h3>
+    <div class="table-wrap short">
+      <table id="anchors">
+        <thead><tr><th>Category</th><th class="num">Mcap / TVL</th><th class="num">Comparables</th></tr></thead>
+        <tbody id="anchor-rows"></tbody>
+      </table>
+    </div>
+    <p class="note" id="source-note"></p>
+  </section>
+</main>
+
+<footer>
+  <p>Launch Radar · token-radar-01 · built from a sealed DefiLlama snapshot. A protocol “records no token”
+  when the snapshot carries no market cap, CoinGecko id or symbol for it — the record is not proof it has none.</p>
+</footer>
+
+<script src="../data.js"></script>
+<script src="radar.js"></script>
+</body>
+</html>
