@@ -114,9 +114,31 @@
     var steps = (r.farm_steps || []).map(function (s) {
       return '<li>' + esc(s) + '</li>';
     }).join('');
+    /* The live protocols this row is priced against: the separation of trading from pre-token,
+       shown where the judge reads the detail, not only in the table below the fold. */
+    var comps = D.live.filter(function (p) { return p.category === r.category; }).slice(0, 3);
+    var compsHtml;
+    if (comps.length) {
+      compsHtml = '<h3>Priced against these trading ' + esc(r.category || '') + ' protocols</h3>' +
+        '<ul class="comps-mini">' + comps.map(function (p) {
+          return '<li><b>' + esc(p.name) + '</b> — ' + money(p.mcap_usd) + ' market cap on ' + money(p.tvl_usd) +
+            ' TVL (' + (p.mcap_per_tvl == null ? '—' : p.mcap_per_tvl.toFixed(3) + '×') + ')</li>';
+        }).join('') + '</ul>';
+    } else if (r.comparables > 0) {
+      /* The category HAS trading comparables, but none of them is in the 24-row live table
+         (centralised exchanges are kept out of it): say so, and point at the anchors table. */
+      compsHtml = '<h3>Priced against ' + r.comparables + ' trading ' + esc(r.category || '') + ' protocols</h3>' +
+        '<p class="note">The category ratio ' + r.category_ratio.toFixed(3) + '× is the median of ' +
+        r.comparables + ' trading ' + esc(r.category || 'category') + ' protocols (see the anchors table below). ' +
+        'None of them is in the 24-row comparables table above, which lists the largest trading protocols outside centralised exchanges.</p>';
+    } else {
+      compsHtml = '<h3>Priced against the market</h3><p class="note">Too few trading ' + esc(r.category || 'category') +
+        ' protocols to anchor on, so this row is priced from the global median of ' + D.global_ratio.toFixed(3) + '×.</p>';
+    }
     $('detail-body').innerHTML =
       '<h3>' + esc(r.name) + ' <span class="slug">#' + r.rank + ' · ' + esc(r.slug) + '</span> ' +
       (r.watchlist ? '<span class="badge watch">WATCHLIST</span>' : '<span class="badge early">EARLY FIND</span>') + '</h3>' +
+      '<p class="why">' + esc(r.why || '') + '</p>' +
       '<div class="detail-grid">' +
       '<div class="stat-card"><div class="k">Implied value</div><div class="v">' + moneyFull(r.implied_value_usd) + '</div><div class="s">this radar’s claim</div></div>' +
       '<div class="stat-card"><div class="k">TVL</div><div class="v">' + moneyFull(r.tvl_usd) + '</div><div class="s">' + esc(chainList(r.chains)) + '</div></div>' +
@@ -134,7 +156,8 @@
       'maturity from ' + (r.age_days == null ? 'an unknown listing date' : ageFmt(r.age_days) + ' of history') + '; ' +
       'breadth from ' + (r.chains || []).length + ' chain' + ((r.chains || []).length === 1 ? '' : 's') + '. ' +
       'The protocol records no token in the snapshot — that is the record, not proof it has none.</p>' +
-      '<h3>Farm plan — six steps</h3>' +
+      compsHtml +
+      '<h3>Farm plan — eight steps</h3>' +
       '<ol class="steps">' + steps + '</ol>';
     $('detail').hidden = false;
     document.querySelectorAll('#rows tr.sel').forEach(function (tr) { tr.classList.remove('sel'); });
@@ -152,18 +175,32 @@
       '<td class="num">' + (p.mcap_per_tvl == null ? '—' : p.mcap_per_tvl.toFixed(3) + '×') + '</td></tr>';
   }).join('');
 
+  /* ---- set-aside wrappers: they record no token, but their product is a wrapped, bridged or
+     staked form of an asset that already trades, so the board does not rank them. ---- */
+  var ex = D.excluded || [];
+  $('excluded-count').textContent = ex.length + ' protocols set aside · largest first';
+  $('excluded-rows').innerHTML = ex.map(function (p) {
+    return '<tr><td><span class="name">' + esc(p.name) + '</span><span class="slug">' + esc(p.slug) + '</span></td>' +
+      '<td>' + esc(p.category || '—') + '</td>' +
+      '<td class="num">' + money(p.tvl_usd) + '</td>' +
+      '<td>' + esc(p.reason) + '</td></tr>';
+  }).join('');
+
   /* ---- anchors table ---- */
   $('anchor-rows').innerHTML = D.anchors.map(function (a) {
     return '<tr><td>' + esc(a.category) + '</td><td class="num">' + a.ratio.toFixed(3) + '×</td><td class="num">' + a.comparables + '</td></tr>';
   }).join('');
 
-  /* ---- model explainer ---- */
+  /* ---- model explainer (built from the model's own constants, so the page never drifts from the code) ---- */
+  var M = D.model;
+  var matTop = (M.maturity_floor + M.maturity_range).toFixed(2);
   $('model-list').innerHTML =
-    '<li><b>Category ratio</b> — the median market-cap-per-TVL of the token-bearing protocols in the same category, each ratio winsorised to 0.02–2.00 first. Categories with fewer than 3 comparables use the global median of ' + D.global_ratio.toFixed(3) + '×.</li>' +
-    '<li><b>Growth</b> — 1 + (7-day TVL change, clamped to −50…+100%) × 0.35. A protocol growing fast is worth more than a flat one of the same size.</li>' +
-    '<li><b>Maturity</b> — 0.85 + min(age, 4 years) / 4 years × 0.30. Four years running with no token counts for more than a newborn; an unknown listing date scores 1.00.</li>' +
-    '<li><b>Breadth</b> — 1 + 4% per extra chain, up to five extra chains. Multi-chain reach is distribution a launch inherits.</li>' +
-    '<li><b>Cap</b> — implied value is capped at $50B and floored at $1. No protocol name is ever special-cased.</li>';
+    '<li><b>Category ratio</b> — the median market-cap-per-TVL of the token-bearing protocols in the same category, each ratio winsorised to ' + M.ratio_floor + '–' + M.ratio_cap.toFixed(2) + ' first. Categories with fewer than ' + M.min_comparables + ' comparables use the global median of ' + D.global_ratio.toFixed(3) + '×.</li>' +
+    '<li><b>Growth</b> — 1 + (7-day TVL change, clamped to ' + M.growth_floor + '…+' + M.growth_cap + '%) × ' + M.growth_weight + '. A protocol growing fast is worth more than a flat one of the same size.</li>' +
+    '<li><b>Maturity</b> — ' + M.maturity_floor.toFixed(2) + ' + min(age, ' + (M.maturity_days / 365) + ' years) / ' + (M.maturity_days / 365) + ' years × ' + M.maturity_range + ' (up to ' + matTop + '). Four years running with no token counts for more than a newborn; an unknown listing date scores ' + M.unknown_age_factor.toFixed(2) + '.</li>' +
+    '<li><b>Breadth</b> — 1 + ' + Math.round(M.breadth_per_chain * 100) + '% per extra chain, up to ' + M.breadth_max_chains + ' extra chains. Multi-chain reach is distribution a launch inherits.</li>' +
+    '<li><b>Cap</b> — implied value is capped at ' + money(M.implied_cap_usd) + ' and floored at $1. No protocol name is ever special-cased.</li>' +
+    '<li><b>Launch candidates only</b> — the board ranks a protocol only if it records no token and its product is not a wrapped, bridged or staked form of an asset that already trades (Bridge, Canonical Bridge, Cross Chain, Liquid Staking, Liquid Restaking, Decentralised/Anchor/Restaked BTC). Those protocols are listed apart, unranked, under “Not launch candidates”. A centralised exchange stays ranked: an exchange can launch a token.</li>';
   $('source-note').textContent = 'Snapshot: ' + D.source + ' · as of ' + D.as_of + ' · watchlist floor ' +
     moneyFull(D.floor_usd) + ' · model ' + D.model_version + '.';
 

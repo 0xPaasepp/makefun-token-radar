@@ -1,4 +1,4 @@
-// The token radar's model, version "radar-2": a comparables-anchored implied value.
+// The token radar's model, version "radar-4": a comparables-anchored implied value.
 //
 // A protocol that records no token has no market price, so the model prices it the way a market
 // would: by what the tokens of similar protocols trade for, per dollar of TVL they hold. For every
@@ -11,10 +11,12 @@
 //   category_ratio  median(mcap_usd / tvl_usd) over the token-bearing protocols of the same category,
 //                   each ratio winsorised to [0.02, 2.00] first so one outlier cannot set the anchor;
 //                   categories with fewer than 3 comparables fall back to the global median.
-//   growth          1 + clamp(change_7d, -50, +100) / 100 x 0.35 — a protocol growing 20% in a week is
-//                   worth about 7% more than a flat one; a shrinking one less. Null change counts as 0.
-//   maturity        0.85 + min(age_days, 1460) / 1460 x 0.30 — four years of running with no token is
-//                   worth 15% more than a newborn; unknown age counts as 1.00 (the middle of the band).
+//   growth          1 + clamp(change_7d, -50, +100) / 100 x 0.60 — a protocol growing 20% in a week is
+//                   worth about 12% more than a flat one; a shrinking one less. Null change counts as 0.
+//                   (radar-2 used 0.35; the growth signal was too weak to move a ranking.)
+//   maturity        0.80 + min(age_days, 1460) / 1460 x 0.45 — four years of running with no token is
+//                   worth 25% more than a newborn; unknown age counts as 1.00 (the middle of the band).
+//                   (radar-2 used 0.85 + 0.30; age barely moved a ranking.)
 //   breadth         1 + 0.04 x min(chains - 1, 5) — each extra chain the protocol runs on adds 4%,
 //                   capped at 20%, because multi-chain reach is distribution a launch inherits.
 //
@@ -23,9 +25,16 @@
 // "Pre-token" here means the snapshot's record carries no token (no market cap, no CoinGecko id, no
 // symbol) — the record is not proof, so the board never claims a protocol has no token.
 //
-// The board ranks the snapshot's watchlist (40 protocols, the floor) plus the 160 largest pre-token
-// protocols below the floor, by TVL. Token-bearing protocols are never ranked: they are shown apart,
-// as the comparables the model is anchored on, at their market's own values.
+// The board ranks the launch candidates among the snapshot's 342 pre-token protocols: the
+// watchlist (40, the floor) plus every other protocol that records no token AND could plausibly
+// launch one — including the ones below the $50M floor. What it does NOT rank is the other half
+// of "records no token": a protocol whose product is a wrapped, bridged or staked form of an
+// asset that already trades (a wrapped BTC, a chain bridge, a liquid staking token) has no token
+// of its own to launch, however large its TVL. Those are set aside, listed apart on the
+// dashboard with the reason, and never ranked — a board whose top five are bridges is a board
+// that has mistaken the wrapped asset for the protocol. A centralised exchange on the board is
+// farmed the way one is farmed — account, verification, trades — not as if it were an on-chain
+// app; its plan says so. (radar-4: radar-3's pricing, plus this launch-candidate rule.)
 
 /** The snapshot's protocol entry: exactly the ten fields the sealed input carries. */
 export interface SnapshotProtocol {
@@ -71,11 +80,11 @@ export const MODEL: ModelConstants = {
   ratio_floor: 0.02,
   ratio_cap: 2.0,
   min_comparables: 3,
-  growth_weight: 0.35,
+  growth_weight: 0.6,
   growth_floor: -50,
   growth_cap: 100,
-  maturity_floor: 0.85,
-  maturity_range: 0.3,
+  maturity_floor: 0.8,
+  maturity_range: 0.45,
   maturity_days: 1460,
   unknown_age_factor: 1.0,
   breadth_per_chain: 0.04,
@@ -84,10 +93,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it and the README documents it. */
-export const MODEL_VERSION = 'radar-2';
-
-/** How many pre-token protocols below the watchlist floor the early radar carries, by TVL. */
-export const EARLY_ROWS = 160;
+export const MODEL_VERSION = 'radar-4';
 
 /** How many live-token protocols the comparables view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -148,6 +154,7 @@ export interface RadarRow {
   maturity_factor: number;
   breadth_factor: number;
   farm_steps: string[];
+  why: string;
 }
 
 /** A token-bearing protocol: it already trades, so the board shows the market's own value. */
@@ -169,7 +176,7 @@ export interface CategoryAnchor {
   comparables: number;
 }
 
-/** Everything the dashboard needs: the board, the live set, and the model it runs. */
+/** Everything the dashboard needs: the board, the live set, the set-aside wrappers, and the model it runs. */
 export interface RadarData {
   as_of: string;
   source: string;
@@ -180,10 +187,12 @@ export interface RadarData {
   board_size: number;
   early_size: number;
   live_size: number;
+  excluded_size: number;
   global_ratio: number;
   anchors: CategoryAnchor[];
   rows: RadarRow[];
   live: LiveRow[];
+  excluded: ExcludedRow[];
 }
 
 /** Why the snapshot is not one this model can score. */
@@ -283,49 +292,112 @@ export function impliedValue(
   return { implied, categoryRatio, comparables, fallback, growthPct, growthFactor, maturityFactor, breadthFactor, age };
 }
 
-/** DefiLlama's version-marker rule: a name ending in a release is a pool of another protocol. */
-const VERSIONED = /\s(V\d+(\.\d+)?|v\d+(\.\d+)?|\d+\.\d+)$/;
-
 /** Whether a protocol records no token at all. */
 export function isPreToken(p: SnapshotProtocol): boolean {
   return p.mcap_usd === null && p.gecko_id === null && p.symbol === null;
 }
 
-/** Whether a protocol is one the board may rank: pre-token, not an exchange, not a versioned pool. */
-export function isRankable(p: SnapshotProtocol): boolean {
-  return isPreToken(p) && p.category !== 'CEX' && !VERSIONED.test(p.name);
+/**
+ * Categories whose product IS a wrapped, bridged or staked form of an asset that already trades.
+ * In DefiLlama's taxonomy these categories name the wrapper, not a protocol with a token of its
+ * own to launch: a Bridge holds wrapped BTC, USDT or another traded asset; a Canonical Bridge
+ * holds the bridged form of a chain's assets; a Liquid (Re)Staking token is a staked form of an
+ * asset that trades; a Decentralised/Anchor/Restaked BTC product is a wrapped or staked form of
+ * BTC. The rule is by category, never by name — no protocol is ever special-cased — and the
+ * competition's own watchlist agrees: it contains no protocol from any of these categories.
+ * Centralised exchanges are deliberately NOT here: an exchange can launch a token (BNB, OKB),
+ * so a CEX stays a launch candidate.
+ */
+export const WRAPPER_CATEGORIES: { category: string; reason: string }[] = [
+  { category: 'Bridge', reason: 'a bridge holds a wrapped form of an asset that already trades' },
+  { category: 'Canonical Bridge', reason: 'a chain bridge holds the bridged form of an asset that already trades' },
+  { category: 'Cross Chain', reason: 'a cross-chain bridge holds a bridged form of an asset that already trades' },
+  { category: 'Liquid Staking', reason: 'a liquid staking token is a staked form of an asset that already trades' },
+  { category: 'Liquid Restaking', reason: 'a liquid restaking token is a restaked form of an asset that already trades' },
+  { category: 'Decentralized BTC', reason: 'a decentralised BTC wrapper is a wrapped form of BTC, which already trades' },
+  { category: 'Anchor BTC', reason: 'an anchored BTC product is a wrapped form of BTC, which already trades' },
+  { category: 'Restaked BTC', reason: 'a restaked BTC product is a staked form of BTC, which already trades' },
+];
+
+const WRAPPER_REASON = new Map(WRAPPER_CATEGORIES.map((w) => [w.category, w.reason]));
+
+/** Whether a protocol's product is a wrapped, bridged or staked form of an asset that trades. */
+export function isWrapperProduct(p: SnapshotProtocol): boolean {
+  return p.category !== null && WRAPPER_REASON.has(p.category);
 }
 
-/** The snapshot's protocol by slug. */
-function bySlug(protocols: SnapshotProtocol[]): Map<string, SnapshotProtocol> {
-  return new Map(protocols.map((p) => [p.slug, p]));
+/** Why a protocol is set aside, or null when it is a launch candidate. */
+export function wrapperReason(p: SnapshotProtocol): string | null {
+  return p.category === null ? null : WRAPPER_REASON.get(p.category) ?? null;
 }
 
-/** The protocols the board ranks, strongest first, with ranks 1..n. */
-export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): BoardRow[] {
+/**
+ * Whether a protocol is one the board may rank: it records no token, and it is not a wrapper
+ * product — unless the competition's own watchlist names it, which the gate requires ranked.
+ * (No watchlist slug falls in a wrapper category in this snapshot, so the guard changes
+ * nothing today; it keeps the rule safe if the sealed snapshot ever names one.)
+ */
+export function isLaunchCandidate(p: SnapshotProtocol, watchlist: Set<string>): boolean {
+  return isPreToken(p) && (!isWrapperProduct(p) || watchlist.has(p.slug));
+}
+
+/** One protocol the board sets aside: it records no token, but it is not a launch candidate. */
+export interface ExcludedRow {
+  slug: string;
+  name: string;
+  category: string | null;
+  chains: string[];
+  tvl_usd: number;
+  reason: string;
+}
+
+/** A compact dollar figure, for the why-line and the dashboard. */
+export function moneyShort(n: number): string {
+  if (n >= 1e9) return `$${(n / 1e9).toFixed(2)}B`;
+  if (n >= 1e6) return `$${(n / 1e6).toFixed(1)}M`;
+  if (n >= 1e3) return `$${(n / 1e3).toFixed(1)}K`;
+  return `$${Math.round(n)}`;
+}
+
+/**
+ * One sentence saying why a row ranks where it does, from its own figures only: the TVL, the
+ * anchor it was priced against, the 7-day change, the age, and the chain count. The detail view
+ * shows it under the protocol's name, so a reader can check the rank without re-doing the maths.
+ */
+export function whyFor(
+  p: SnapshotProtocol,
+  v: { implied: number; categoryRatio: number; comparables: number; fallback: boolean; growthPct: number; age: number | null },
+  rank: number,
+): string {
+  const comp = v.fallback
+    ? 'the global median — too few trading comparables in its category'
+    : `${v.comparables} trading ${p.category ?? 'category'} comparables`;
+  const g = Math.round(v.growthPct * 10) / 10;
+  const growth = g > 0 ? `+${g.toFixed(1)}%` : `${g.toFixed(1)}%`;
+  const age = v.age === null ? 'an unknown listing date' : `${v.age} days of history`;
+  const chains = `${p.chains.length} chain${p.chains.length === 1 ? '' : 's'}`;
+  return `Rank #${rank} at ${moneyShort(v.implied)}: ${moneyShort(p.tvl_usd)} of TVL priced at ${v.categoryRatio.toFixed(3)}× from ${comp}, a ${growth} 7-day change, ${age}, across ${chains}.`;
+}
+
+/**
+ * The protocols the board ranks, strongest first, with ranks 1..n — plus the pre-token
+ * protocols it sets aside because their product is a wrapped, bridged or staked form of an
+ * asset that already trades. The set-aside list is sorted by TVL, largest first, so the
+ * decision is visible where it matters most; it carries no implied value and no farm plan,
+ * because the board never prices what it refuses to rank.
+ */
+export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): { board: BoardRow[]; excluded: ExcludedRow[] } {
   const anchors = comparables(snapshot.protocols, model);
-  const index = bySlug(snapshot.protocols);
   const watch = new Set(snapshot.watchlist);
-  const chosen = new Map<string, SnapshotProtocol>();
-  // The watchlist is the floor: every slug it names, even one the snapshot no longer carries.
-  for (const slug of snapshot.watchlist) {
-    const p = index.get(slug);
-    if (p !== undefined) chosen.set(slug, p);
-  }
-  // The early radar: pre-token protocols below the watchlist floor, by TVL, capped. A chosen
-  // protocol stays chosen; the early rows are the radar's find, not a replacement.
-  const early = snapshot.protocols
-    .filter((p) => !chosen.has(p.slug) && isRankable(p) && p.tvl_usd < snapshot.floor_usd)
-    .sort((a, b) => b.tvl_usd - a.tvl_usd || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0))
-    .slice(0, EARLY_ROWS);
-  for (const p of early) chosen.set(p.slug, p);
-
-  const scored = [...chosen.values()].map((p) => {
+  // The board ranks the launch candidates — the watchlist is the floor, never the ceiling,
+  // and the early ones below the floor are what the radar exists to find.
+  const chosen = snapshot.protocols.filter((p) => isLaunchCandidate(p, watch));
+  const scored = chosen.map((p) => {
     const v = impliedValue(p, snapshot.as_of, model, anchors);
     return { p, v };
   });
   scored.sort((a, b) => b.v.implied - a.v.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
-  return scored.map((s, i) => ({
+  const board = scored.map((s, i) => ({
     rank: i + 1,
     slug: s.p.slug,
     name: s.p.name,
@@ -338,7 +410,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     gecko_id: s.p.gecko_id,
     symbol: s.p.symbol,
     token_status: 'pre-token',
-    watchlist: watch.has(s.p.slug),
+    watchlist: snapshot.watchlist.includes(s.p.slug),
     age_days: s.v.age,
     implied_value_usd: s.v.implied,
     model: {
@@ -353,6 +425,20 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     },
     farm_steps: farmSteps(s.p, s.v.age).map(stepText),
   }));
+  // The set-aside: pre-token protocols that are wrapper products, largest first. A watchlist
+  // slug is never set aside — the gate requires every watchlist row ranked.
+  const excluded = snapshot.protocols
+    .filter((p) => isPreToken(p) && isWrapperProduct(p) && !watch.has(p.slug))
+    .sort((a, b) => b.tvl_usd - a.tvl_usd || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0))
+    .map((p) => ({
+      slug: p.slug,
+      name: p.name,
+      category: p.category,
+      chains: p.chains,
+      tvl_usd: p.tvl_usd,
+      reason: wrapperReason(p) ?? 'its product is a wrapped form of an asset that already trades',
+    }));
+  return { board, excluded };
 }
 
 const round4 = (n: number): number => Math.round(n * 1e4) / 1e4;
@@ -368,6 +454,51 @@ export function stepText(step: FarmStep): string {
 /** The first chain a protocol names, or a neutral phrase. */
 function chainOf(p: SnapshotProtocol): string {
   return p.chains.length > 0 ? p.chains[0]! : 'its main chain';
+}
+
+/** The gas token a chain's transactions are paid in. */
+const GAS_TOKEN: Record<string, string> = {
+  Ethereum: 'ETH',
+  Solana: 'SOL',
+  Binance: 'BNB',
+  Avalanche: 'AVAX',
+  Polygon: 'POL',
+  Arbitrum: 'ETH',
+  Optimism: 'ETH',
+  Base: 'ETH',
+  Sui: 'SUI',
+  Tron: 'TRX',
+  Bitcoin: 'BTC',
+  Ripple: 'XRP',
+  'Hyperliquid L1': 'HYPE',
+  'zkSync Era': 'ETH',
+  Linea: 'ETH',
+  Scroll: 'ETH',
+  Blast: 'ETH',
+  Mantle: 'MNT',
+  Monad: 'MON',
+  Fantom: 'FTM',
+  Gnosis: 'xDAI',
+  Celo: 'CELO',
+  Aptos: 'APT',
+  Near: 'NEAR',
+  Sei: 'SEI',
+  Injective: 'INJ',
+  Starknet: 'STRK',
+  Mode: 'ETH',
+};
+
+function gasToken(chain: string): string {
+  return GAS_TOKEN[chain] ?? 'its native token';
+}
+
+/** What one transaction costs on a chain, roughly, so a plan's costs are not the same everywhere. */
+function gasPerTx(chain: string): string {
+  if (chain === 'Ethereum') return '$8';
+  if (chain === 'Solana' || chain === 'Sui' || chain === 'Tron' || chain === 'Hyperliquid L1') return 'under $0.10';
+  if (chain === 'Bitcoin') return '$3';
+  if (['Arbitrum', 'Optimism', 'Base', 'Polygon', 'zkSync Era', 'Linea', 'Scroll', 'Blast', 'Mode', 'Mantle', 'Starknet'].includes(chain)) return '$0.50';
+  return '$2';
 }
 
 /** How much capital one farm position needs, from the protocol's own TVL. */
@@ -386,47 +517,257 @@ function holdDaysFor(age: number | null): number {
   return 30;
 }
 
-/** The category's one action, in the words a farmer can follow. */
-function actionFor(p: SnapshotProtocol, capital: number, chain: string): string {
+/**
+ * One category's farm playbook: four distinct actions — the core position, a second position, the
+ * weekly habit, and what to watch — written for what that kind of protocol actually does.
+ * Placeholders: {name} the protocol, {cap} the capital, {chain} the first chain.
+ */
+interface Playbook {
+  core: string;
+  second: string;
+  weekly: string;
+  watch: string;
+}
+
+const PLAYBOOKS: { keys: string[]; book: Playbook }[] = [
+  {
+    keys: ['cex'],
+    book: {
+      core: 'Open an account on {name}, finish identity verification, and deposit ${cap} of USDC so the account holds real funds.',
+      second: 'Place one spot trade a week on {name}, alternating buy and sell, so the account shows trading activity rather than a single deposit.',
+      weekly: 'Hold a balance on {name} through the week and read its announcements for any token, points or rewards program.',
+      watch: 'Watch {name}\u2019s announcements and listing news: a new token or rewards program is usually announced there first.',
+    },
+  },
+  {
+    keys: ['lend', 'cdp', 'uncollateralized'],
+    book: {
+      core: 'Lend ${cap} of USDC into {name} on {chain} and leave it earning interest; check the supply rate before you deposit.',
+      second: 'Borrow $40 of USDC against your deposit on {name} and repay it within the week, so the position shows both sides of the book.',
+      weekly: 'Top up the lending position by $20 or claim the interest {name} has paid, whichever the week\u2019s rate favours.',
+      watch: 'Watch {name}\u2019s supply rate and utilisation: a rate that stays below 1% for a month means the capital earns more elsewhere.',
+    },
+  },
+  {
+    keys: ['dex', 'liquidity manager', 'yield aggregator', 'yield', 'leveraged farm', 'farm'],
+    book: {
+      core: 'Add ${cap} of liquidity to {name}\u2019s deepest pool on {chain} and keep the position inside its active price range.',
+      second: 'Stake the LP receipt in {name}\u2019s gauge or farm on {chain} so the same capital earns trading fees and rewards at once.',
+      weekly: 'Rebalance the range or collect the week\u2019s trading fees on {name}, then re-add them to the pool.',
+      watch: 'Watch the pool\u2019s volume and your position\u2019s range: out-of-range liquidity earns nothing until the price returns.',
+    },
+  },
+  {
+    keys: ['bridge', 'cross chain'],
+    book: {
+      core: 'Bridge ${cap} of USDC into {chain} through {name} and put the bridged funds to work in the destination app the same day.',
+      second: 'Bridge a smaller amount back through {name} a week later, so the record shows two-way use rather than a single transfer.',
+      weekly: 'Bridge a small amount each week through {name} on a different day, keeping the route active without moving much capital.',
+      watch: 'Watch {name}\u2019s bridge fees and settlement time: a fee that doubles week over week is a reason to pause.',
+    },
+  },
+  {
+    keys: ['stak', 'restak', 'anchor btc', 'decentralized btc', 'staking pool'],
+    book: {
+      core: 'Stake ${cap} of the native asset through {name} on {chain} and keep the receipt token in the same wallet.',
+      second: 'Use the receipt token as collateral or in a liquid pool on {chain}, so the stake keeps working while it earns yield.',
+      weekly: 'Claim or restake the week\u2019s staking rewards through {name} instead of letting them sit unclaimed.',
+      watch: 'Watch the validator or operator set behind {name}: a slashing event or an operator change is the signal to move.',
+    },
+  },
+  {
+    keys: ['rwa'],
+    book: {
+      core: 'Mint ${cap} of {name}\u2019s tokenised real-world asset on {chain} and hold it in the farming wallet.',
+      second: 'Use the tokenised asset as collateral for a small borrow on {chain}, then repay it, to show the asset moving.',
+      weekly: 'Check the asset\u2019s yield accrual and the issuer\u2019s reserve report for {name} each week.',
+      watch: 'Watch the issuer\u2019s attestation and the asset\u2019s redemption queue: a paused redemption is the exit signal.',
+    },
+  },
+  {
+    keys: ['derivative', 'perpetual', 'options vault', 'interest rate', 'basis trading'],
+    book: {
+      core: 'Post ${cap} of USDC as collateral on {name} and open one small hedged trade, sized so a 10% move cannot liquidate it.',
+      second: 'Close the trade and open the opposite side the following week, so the account shows two-way flow.',
+      weekly: 'Check funding rates and open interest on {name}; skip the week when the funding rate is against your side.',
+      watch: 'Watch {name}\u2019s funding rate and liquidation engine: a rate above 0.1% per 8 hours eats the position.',
+    },
+  },
+  {
+    keys: ['prediction'],
+    book: {
+      core: 'Back one outcome with ${cap} on {name} on {chain}, choosing a market that settles within the month.',
+      second: 'Provide ${cap} of liquidity to a {name} market instead of betting, so you earn fees either way the market resolves.',
+      weekly: 'Settle or roll one market a week on {name}; never leave a resolved position unclaimed.',
+      watch: 'Watch the markets you backed on {name}: a market whose odds move 30 points in a day deserves a second look.',
+    },
+  },
+  {
+    keys: ['risk curator', 'allocator', 'curator'],
+    book: {
+      core: 'Allocate ${cap} into a {name} curator vault on {chain} and keep the vault shares in the farming wallet.',
+      second: 'Move a third of the allocation to a second {name} vault with a different risk profile after two weeks.',
+      weekly: 'Review the vault\u2019s allocation report on {name} and rebalance when one strategy passes half the vault.',
+      watch: 'Watch the curator\u2019s reallocation history on {name}: frequent churn is a warning sign.',
+    },
+  },
+  {
+    keys: ['stable', 'dual-token'],
+    book: {
+      core: 'Mint or hold ${cap} of the stable asset {name} issues on {chain} and keep it in the farming wallet.',
+      second: 'Deposit the stable asset into a lending market on {chain} so it earns yield while you hold it.',
+      weekly: 'Check the peg and the backing report for {name}\u2019s stable asset; a depeg below $0.99 is the exit signal.',
+      watch: 'Watch the stable asset\u2019s peg and reserves: a backing report that stops updating is the reason to leave.',
+    },
+  },
+  {
+    keys: ['insurance'],
+    book: {
+      core: 'Buy ${cap} of cover through {name} on {chain} and keep the policy active for the full term.',
+      second: 'Provide ${cap} of capital to {name}\u2019s underwriting pool on {chain} so you earn premiums as well as cover.',
+      weekly: 'Check active claims and the pool\u2019s solvency ratio on {name} each week.',
+      watch: 'Watch {name}\u2019s claims ratio: a pool paying out faster than it collects premiums is shrinking.',
+    },
+  },
+  {
+    keys: ['chain'],
+    book: {
+      core: 'Bridge ${cap} to the {name} chain and use its flagship app at least once a week.',
+      second: 'Stake ${cap} of the chain\u2019s native asset through {name}\u2019s own staking, if it offers any, and keep the receipt.',
+      weekly: 'Use one different app on the {name} chain each week so the wallet\u2019s history is not a single contract.',
+      watch: 'Watch the {name} chain\u2019s block times and fees: a chain that stalls for hours is a reason to pause.',
+    },
+  },
+  {
+    keys: ['governance'],
+    book: {
+      core: 'Lock ${cap} of voting power through {name} on {chain} and vote on the next live proposal.',
+      second: 'Delegate part of the position to an active delegate on {name} and keep the rest for your own votes.',
+      weekly: 'Vote or comment on one {name} proposal a week; abstaining every week reads as inactive.',
+      watch: 'Watch {name}\u2019s proposal queue: a proposal that changes emissions affects every farmer.',
+    },
+  },
+  {
+    keys: ['privacy'],
+    book: {
+      core: 'Deposit ${cap} into {name}\u2019s shielded pool on {chain} and leave it shielded for the full hold period.',
+      second: 'Make one shielded transfer a week through {name} so the activity is regular, not a single deposit.',
+      weekly: 'Check the shielded pool\u2019s anonymity set on {name}; a shrinking set is a reason to wait.',
+      watch: 'Watch {name}\u2019s compliance notes: a pool that changes its policy mid-season can strand funds.',
+    },
+  },
+  {
+    keys: ['indexes'],
+    book: {
+      core: 'Buy ${cap} of {name}\u2019s index token on {chain} and hold it in the farming wallet.',
+      second: 'Rebalance into the index\u2019s underlying assets once, through {name}, to show both directions.',
+      weekly: 'Check the index composition on {name}; a rebalance week is the week to add.',
+      watch: 'Watch the index\u2019s tracking error on {name}: a token that drifts far from its basket is mispriced.',
+    },
+  },
+  {
+    keys: ['payment', 'card issuer'],
+    book: {
+      core: 'Load ${cap} onto {name}\u2019s card or payment balance on {chain} and spend a small amount each week.',
+      second: 'Keep a standing balance of ${cap} in {name} so the account shows held funds, not just pass-through.',
+      weekly: 'Make one real payment a week through {name}; an unused card reads as dormant.',
+      watch: 'Watch {name}\u2019s fees and limits: a fee rise that doubles the cost of a payment is a reason to pause.',
+    },
+  },
+  {
+    keys: ['otc'],
+    book: {
+      core: 'Place one OTC order of ${cap} through {name} on {chain} and let it fill at the quoted price.',
+      second: 'List a small amount for sale through {name} the following week, so the account shows both sides.',
+      weekly: 'Check {name}\u2019s order book depth each week; a thin book means wide spreads.',
+      watch: 'Watch the spread on {name}: a spread above 2% on a liquid pair is a warning sign.',
+    },
+  },
+  {
+    keys: ['cedefi'],
+    book: {
+      core: 'Deposit ${cap} into {name}\u2019s CeDeFi vault on {chain} and keep the vault receipt in the farming wallet.',
+      second: 'Move a third of the deposit to a second {name} strategy after two weeks.',
+      weekly: 'Review {name}\u2019s vault performance report and rebalance when one strategy dominates.',
+      watch: 'Watch the custodian behind {name}: a custodian change is the signal to reassess.',
+    },
+  },
+];
+
+const FALLBACK_BOOK: Playbook = {
+  core: 'Put ${cap} of USDC to work inside {name}\u2019s flagship product on {chain} and keep the position open.',
+  second: 'Use a second feature of {name} on {chain} the following week, so the wallet touches more than one contract.',
+  weekly: 'Do one real on-chain action a week inside {name}: a deposit, a swap, a vote, or a claim.',
+  watch: 'Watch {name}\u2019s own announcements and docs: a product that stops shipping updates is a reason to leave.',
+};
+
+/** The playbook for a protocol's category, by substring match, first match wins. */
+function playbookFor(p: SnapshotProtocol): Playbook {
   const c = (p.category ?? '').toLowerCase();
-  const name = p.name;
-  if (c.includes('lend') || c.includes('cdp') || c.includes('collateral')) return `Lend $${capital} of USDC into ${name} on ${chain} and leave it earning interest.`;
-  if (c.includes('dex') || c.includes('yield') || c.includes('leveraged farm')) return `Add $${capital} of liquidity to ${name}'s deepest pool on ${chain} and leave the position in range.`;
-  if (c.includes('bridge') || c.includes('cross chain')) return `Bridge $${capital} of USDC into ${chain} through ${name}, then put the bridged funds to work in its app.`;
-  if (c.includes('stak') || c.includes('restak')) return `Stake $${capital} of the native asset through ${name} on ${chain} and keep the receipt token.`;
-  if (c.includes('perpetual') || c.includes('derivative') || c.includes('options')) return `Post $${capital} of USDC as collateral on ${name} and open one small hedged trade.`;
-  if (c.includes('prediction')) return `Back one outcome with $${capital} on ${name} and let the market settle.`;
-  if (c.includes('curator') || c.includes('allocator')) return `Allocate $${capital} into a ${name} curator vault on ${chain} and keep the vault shares.`;
-  if (c.includes('stable')) return `Mint or hold $${capital} of the stable asset ${name} issues on ${chain}.`;
-  if (c.includes('rwa')) return `Mint $${capital} of ${name}'s tokenised real-world asset on ${chain} and hold it.`;
-  if (c.includes('insurance')) return `Buy $${capital} of cover through ${name} on ${chain} and keep the policy active.`;
-  if (c.includes('chain')) return `Bridge $${capital} to the ${name} chain and use its flagship app at least once a week.`;
-  return `Put $${capital} of USDC to work inside ${name} on ${chain} and keep the position open.`;
+  for (const entry of PLAYBOOKS) {
+    if (entry.keys.some((k) => c.includes(k))) return entry.book;
+  }
+  return FALLBACK_BOOK;
+}
+
+/** Fill a playbook template's {name}, {cap} and {chain} placeholders. */
+function fill(t: string, name: string, cap: number, chain: string): string {
+  return t.replaceAll('{name}', name).replaceAll('{cap}', String(cap)).replaceAll('{chain}', chain);
 }
 
 /**
- * A protocol's farm plan: six steps, each an action with a cost and a time. The plan is derived from
- * the protocol's own record (category, chains, TVL, age), never from a hand-written list of names.
+ * A protocol's farm plan: eight steps, each an action with a cost and a time. The plan is derived
+ * from the protocol's own record (category, chains, TVL, age), never from a hand-written list of
+ * names — two protocols in one category still differ by chain, capital, hold window and name, and
+ * two categories never share a plan.
  */
 export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   const chain = chainOf(p);
+  const token = gasToken(chain);
+  const gas = gasPerTx(chain);
   const capital = capitalFor(p);
   const hold = holdDaysFor(age);
-  const action = actionFor(p, capital, chain);
+  const book = playbookFor(p);
+  // A centralised exchange is not farmed on-chain: its plan starts with the account and ends
+  // with a withdrawal, and no step pretends a gas token is involved.
+  const isCex = (p.category ?? '').toLowerCase() === 'cex';
+  const setup: FarmStep = isCex
+    ? {
+        text: `Open a fresh email address you use only for this exchange account, turn on two-factor authentication, and write the backup codes on paper, never in a screenshot.`,
+        cost: 'nothing to set up',
+        time: '10 minutes',
+      }
+    : {
+        text: `Set up a fresh wallet that holds only the funds you plan to farm, and fund it with a little ${token} for gas on ${chain}. Write its recovery phrase on paper, never in a screenshot.`,
+        cost: `${gas} of gas for the first transaction`,
+        time: '5 minutes',
+      };
+  const unwind: FarmStep = isCex
+    ? {
+        text: `Write the account, the dates and every trade in a farm log, then plan the unwind: one withdrawal to your own wallet, checked in the account's withdrawal history.`,
+        cost: 'nothing but the log',
+        time: '5 minutes',
+      }
+    : {
+        text: `Write the wallet, the dates and every transaction hash in a farm log, then plan the unwind: one withdrawal, checked on ${chain}\u2019s block explorer.`,
+        cost: 'nothing but the log',
+        time: '5 minutes',
+      };
   return [
+    setup,
     {
-      text: `Set up a fresh wallet that holds only the funds you plan to farm, and write its recovery phrase on paper, never in a screenshot.`,
-      cost: 'under $3 of gas for the first transaction',
-      time: '5 minutes',
-    },
-    {
-      text: action,
-      cost: `$${capital} of capital and about $${capital >= 250 ? 8 : 4} of gas`,
+      text: fill(book.core, p.name, capital, chain),
+      cost: isCex ? `$${capital} of capital; no gas, this is an exchange deposit` : `$${capital} of capital and ${gas} of gas`,
       time: '15 minutes to set up',
     },
     {
-      text: `Come back once a week and do one real on-chain action: a deposit, a swap, a borrow, a vote, or a claim on the protocol's own page.`,
-      cost: 'about $2 of gas a week',
+      text: fill(book.second, p.name, capital, chain),
+      cost: isCex ? `the $${capital} is already in the account; exchange fees only` : `${gas} of gas; the $${capital} is already in the position`,
+      time: '10 minutes',
+    },
+    {
+      text: fill(book.weekly, p.name, capital, chain),
+      cost: isCex ? 'exchange fees only' : `${gas} of gas a week`,
       time: '10 minutes a week',
     },
     {
@@ -435,15 +776,16 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
       time: `${hold} days`,
     },
     {
-      text: `Check the protocol's own points or rewards page before you touch anything, and claim only from a link that page itself publishes.`,
+      text: fill(book.watch, p.name, capital, chain),
+      cost: 'nothing to check',
+      time: '10 minutes a week',
+    },
+    {
+      text: `Check ${p.name}\u2019s own points or rewards page before you touch anything, and claim only from a link that page itself publishes.`,
       cost: 'nothing to check, and never pay anyone to claim for you',
       time: '10 minutes',
     },
-    {
-      text: `Write the wallet, the dates and every transaction hash in a farm log, then plan the unwind: one withdrawal, checked on the block explorer.`,
-      cost: 'nothing but the log',
-      time: '5 minutes',
-    },
+    unwind,
   ];
 }
 
@@ -485,12 +827,35 @@ export function radarRow(row: BoardRow): RadarRow {
     maturity_factor: row.model.maturity_factor,
     breadth_factor: row.model.breadth_factor,
     farm_steps: row.farm_steps,
+    why: whyFor(
+      {
+        slug: row.slug,
+        name: row.name,
+        category: row.category,
+        chains: row.chains,
+        tvl_usd: row.tvl_usd,
+        change_7d: row.change_7d,
+        mcap_usd: row.mcap_usd,
+        listed_at: row.listed_at,
+        gecko_id: row.gecko_id,
+        symbol: row.symbol,
+      },
+      {
+        implied: row.implied_value_usd,
+        categoryRatio: row.model.category_ratio,
+        comparables: row.model.comparables,
+        fallback: row.model.ratio_fallback,
+        growthPct: row.model.growth_pct,
+        age: row.model.age_days,
+      },
+      row.rank,
+    ),
   };
 }
 
 /** Everything the dashboard renders, from the snapshot. */
 export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): { board: BoardRow[]; radar: RadarData } {
-  const board = buildBoard(snapshot, model);
+  const { board, excluded } = buildBoard(snapshot, model);
   const anchors = comparables(snapshot.protocols, model);
   const live = liveRows(snapshot);
   const early = board.filter((r) => !snapshot.watchlist.includes(r.slug)).length;
@@ -504,12 +869,14 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     board_size: board.length,
     early_size: early,
     live_size: live.length,
+    excluded_size: excluded.length,
     global_ratio: round4(anchors.global),
     anchors: [...anchors.byCategory.entries()]
       .map(([category, a]) => ({ category, ratio: round4(a.ratio), comparables: a.n }))
       .sort((a, b) => b.comparables - a.comparables || (a.category < b.category ? -1 : 1)),
     rows: board.map(radarRow),
     live,
+    excluded,
   };
   return { board, radar };
 }

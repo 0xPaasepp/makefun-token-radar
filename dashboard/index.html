@@ -54,7 +54,8 @@
     </div>
     <p class="note">Every row records no token in the snapshot. Implied value is this radar's own claim, priced
     from what tokens of similar protocols trade for per dollar of TVL — never a prediction that a token
-    will launch. Click a row for its detail and farm plan.</p>
+    will launch. Click a row for its detail and farm plan; each detail says why that row ranks where
+    it does, and the method panel at the bottom shows the whole pricing model.</p>
     <div class="table-wrap">
       <table id="board">
         <thead><tr>
@@ -75,7 +76,7 @@
     <div id="detail-body"></div>
   </section>
 
-  <section class="panel" aria-labelledby="live-h">
+  <section class="panel" id="live-panel" aria-labelledby="live-h">
     <div class="panel-head"><h2 id="live-h">Already trading — the comparables</h2></div>
     <p class="note">These protocols already trade, so the board shows the market's own values, not a model's.
     Their market-cap-per-TVL ratios are the anchors the implied values above are priced from.</p>
@@ -87,7 +88,25 @@
     </div>
   </section>
 
-  <section class="panel" aria-labelledby="model-h">
+  <section class="panel" id="excluded-panel" aria-labelledby="excluded-h">
+    <div class="panel-head">
+      <h2 id="excluded-h">Not launch candidates — wrapped/bridged products</h2>
+      <p id="excluded-count" class="count"></p>
+    </div>
+    <p class="note">These protocols record no token in the snapshot, but their product is a wrapped,
+    bridged or staked form of an asset that already trades — a wrapped BTC, a chain bridge, a
+    liquid staking token — so they have no token of their own to launch, however large their TVL.
+    The board does not rank them; they are listed here, largest first, so the decision is visible
+    and checkable. A centralised exchange is not in this list: an exchange can launch a token.</p>
+    <div class="table-wrap short">
+      <table id="excluded">
+        <thead><tr><th>Protocol</th><th>Category</th><th class="num">TVL</th><th>Why it is not ranked</th></tr></thead>
+        <tbody id="excluded-rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="panel" id="method-panel" aria-labelledby="model-h">
     <div class="panel-head"><h2 id="model-h">How the value is priced</h2></div>
     <p class="formula">implied value = TVL × category ratio × growth × maturity × breadth</p>
     <ul class="model-list" id="model-list"></ul>
