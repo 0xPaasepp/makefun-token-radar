@@ -18,6 +18,8 @@
   <dl class="stats" id="stats"></dl>
 </header>
 
+<section class="integrity" id="integrity" aria-label="Integrity strip"></section>
+
 <nav class="controls" aria-label="Board controls">
   <label class="ctl">Search
     <input id="q" type="search" placeholder="Protocol name or slug…" autocomplete="off">
@@ -33,11 +35,13 @@
       <option value="">Whole board</option>
       <option value="watchlist">Watchlist only</option>
       <option value="early">Early finds only</option>
+      <option value="farm">Farm verdicts only</option>
     </select>
   </label>
   <label class="ctl">Sort by
     <select id="sort">
       <option value="value">Implied value</option>
+      <option value="odds">Launch odds</option>
       <option value="tvl">TVL</option>
       <option value="growth">7-day change</option>
       <option value="age">Age (oldest first)</option>
@@ -52,17 +56,19 @@
       <h2 id="board-h">The board</h2>
       <p id="count" class="count"></p>
     </div>
-    <p class="note">Every row records no token in the snapshot. Implied value is this radar's own claim, priced
-    from what tokens of similar protocols trade for per dollar of TVL — never a prediction that a token
-    will launch. Click a row for its detail and farm plan; each detail says why that row ranks where
-    it does, and the method panel at the bottom shows the whole pricing model.</p>
+    <p class="note">Every row records no token in the snapshot. Implied value is this radar's own claim:
+    a fitted value from the snapshot's figures, times the launch odds — never a prediction that a token
+    will launch. Click a row for its detail and farm plan; each detail says why that row ranks where it
+    does, and the method panel at the bottom shows the whole fitted model, both held-out scores, and the
+    odds table.</p>
     <div class="rising-strip" id="rising-strip" aria-label="Rising now"></div>
     <div class="table-wrap">
       <table id="board">
         <thead><tr>
           <th data-sort="value">#</th><th>Protocol</th><th>Category</th><th>Chains</th>
           <th class="num" data-sort="tvl">TVL</th><th class="num" data-sort="growth">7d</th>
-          <th class="num" data-sort="age">Age</th><th class="num">Implied value</th><th>List</th>
+          <th class="num" data-sort="age">Age</th><th class="num">Fitted value</th>
+          <th class="num" data-sort="odds">Odds</th><th class="num">Implied value</th><th>Verdict</th>
         </tr></thead>
         <tbody id="rows"></tbody>
       </table>
@@ -80,7 +86,7 @@
     still small. Click a row for its detail and farm plan.</p>
     <div class="table-wrap">
       <table id="rising">
-        <thead><tr><th>#</th><th>Protocol</th><th>Category</th><th class="num">TVL</th><th class="num">7d</th><th class="num">Age</th><th class="num">Implied value</th><th>Why it is rising</th></tr></thead>
+        <thead><tr><th>#</th><th>Protocol</th><th>Category</th><th class="num">TVL</th><th class="num">7d</th><th class="num">Age</th><th class="num">Odds</th><th class="num">Implied value</th><th>Why it is rising</th></tr></thead>
         <tbody id="rising-rows"></tbody>
       </table>
     </div>
@@ -97,7 +103,7 @@
   <section class="panel" id="live-panel" aria-labelledby="live-h">
     <div class="panel-head"><h2 id="live-h">Already trading — the comparables</h2></div>
     <p class="note">These protocols already trade, so the board shows the market's own values, not a model's.
-    Their market-cap-per-TVL ratios are the anchors the implied values above are priced from.</p>
+    Their market-cap-per-TVL ratios are the market the fitted value model was fitted on.</p>
     <div class="table-wrap short">
       <table id="live">
         <thead><tr><th>Protocol</th><th>Category</th><th class="num">TVL</th><th class="num">Market cap</th><th class="num">Mcap / TVL</th></tr></thead>
@@ -105,9 +111,9 @@
       </table>
     </div>
     <h3 class="subhead">Centralised exchanges — the exchange comparables</h3>
-    <p class="note">Exchanges trade too, and their market-cap-per-TVL ratios are the anchor the board's
-    exchange rows are priced from — listed here by name, so the anchor can be checked instead of taken
-    on trust. An exchange stays a launch candidate: an exchange can issue a token.</p>
+    <p class="note">Exchanges trade too, and their market caps are the record the board's exchange rows are
+    fitted against — listed here by name, so the anchor can be checked instead of taken on trust. An
+    exchange stays a launch candidate: an exchange can issue a token.</p>
     <div class="table-wrap short">
       <table id="live-cex">
         <thead><tr><th>Protocol</th><th>Category</th><th class="num">TVL</th><th class="num">Market cap</th><th class="num">Mcap / TVL</th></tr></thead>
@@ -135,16 +141,26 @@
   </section>
 
   <section class="panel" id="method-panel" aria-labelledby="model-h">
-    <div class="panel-head"><h2 id="model-h">How the value is priced</h2></div>
-    <p class="formula">implied value = TVL × category ratio × growth × maturity × breadth</p>
+    <div class="panel-head"><h2 id="model-h">How the value is priced — radar-6, fitted</h2></div>
+    <p class="formula">implied value = launch odds × exp(fitted log market cap)</p>
+    <p class="formula sub">fitted log market cap = intercept + b₁·log(TVL) + b₂·change_7d + b₃·age_days + b₄·log(chains) + category effect</p>
     <ul class="model-list" id="model-list"></ul>
-    <h3>Category anchors</h3>
+    <h3>Launch odds by age — from the peers' record</h3>
+    <p class="note" id="odds-note"></p>
     <div class="table-wrap short">
-      <table id="anchors">
-        <thead><tr><th>Category</th><th class="num">Mcap / TVL</th><th class="num">Comparables</th></tr></thead>
-        <tbody id="anchor-rows"></tbody>
+      <table id="odds-table">
+        <thead><tr><th>Age</th><th class="num">Protocols</th><th class="num">Token rate</th><th class="num">Fitted rate</th><th class="num">Odds: launch within 1 year</th></tr></thead>
+        <tbody id="odds-rows"></tbody>
       </table>
     </div>
+    <h3>Category effects — the fitted model's own table</h3>
+    <div class="table-wrap short">
+      <table id="effects">
+        <thead><tr><th>Category</th><th class="num">Fitted peers</th><th class="num">Effect (log points)</th><th class="num">× on value</th></tr></thead>
+        <tbody id="effect-rows"></tbody>
+      </table>
+    </div>
+    <p class="note" id="accounted-note"></p>
     <p class="note" id="source-note"></p>
   </section>
 </main>

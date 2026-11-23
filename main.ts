@@ -1,15 +1,18 @@
-// Launch Radar — a token-radar-01 entry (Node 22, standard library only).
+// A working token-radar-01 entry (Node 22, standard library only): radar-6.
 //
-// The program reads the sealed snapshot from /input/snapshot.json (or --input <file|dir>), scores
-// every pre-token protocol with the comparables-anchored model in lib/model.ts (radar-5: the
-// category anchor is shrunk toward the global median instead of falling back to it, the board
-// carries a Rising panel for the small fast growers the radar exists to find early, and the
-// centralised-exchange comparables are listed by name), writes the ranked board to
-// /output/board.json, writes the dashboard's data as /output/data.js, copies this repository's
-// dashboard/ and screenshots/ to /output, and writes /output/dossier.json with the vendored
-// make.fun library. The dashboard is a static page with no network: dashboard/index.html,
-// dashboard/radar.css and dashboard/radar.js read /output/data.js, which this program writes from
-// the same board the judge's gate checks.
+// The program reads the sealed snapshot from /input/snapshot.json (or --input
+// <file|dir>), fits the radar-6 model in lib/model.ts — an OLS fit of log market cap
+// on the priced peers, tested held-out twice, plus launch odds from a Weibull
+// survival fit of the snapshot's token rates — writes the ranked board to
+// /output/board.json, and copies this repository's dashboard/ and screenshots/ to
+// /output. Last, it writes /output/dossier.json, the summary the judge reads, with
+// the vendored make.fun library.
+//
+// The dashboard is a static page, no framework and no network: dashboard/index.html,
+// dashboard/radar.css and dashboard/radar.js read /output/data.js, which this
+// program writes from the same board. It covers the watchlist, states the fitted
+// model and its held-out scores, shows the launch odds, and gives every protocol a
+// farm plan that ends in a costed verdict.
 //
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input ../input/snapshot.json
@@ -38,7 +41,7 @@ function arg(name: string, fallback: string): string {
 const inputArg = arg('input', '/input');
 const inputFile = inputArg.endsWith('.json') ? inputArg : join(inputArg, 'snapshot.json');
 if (!existsSync(inputFile)) {
-  process.stderr.write(`launch radar: no snapshot at ${inputFile}: pass --input <snapshot.json|directory> or mount the sealed /input\n`);
+  process.stderr.write(`token radar: no snapshot at ${inputFile}: pass --input <snapshot.json|directory> or mount the sealed /input\n`);
   process.exit(2);
 }
 const out = arg('output', process.env.MAKEFUN_OUTPUT_DIR ?? '/output');
@@ -47,7 +50,7 @@ const snapshot = parseSnapshot(readFileSync(inputFile, 'utf8'));
 const { board, radar } = buildRadar(snapshot);
 const issue = boardIssue(board, snapshot);
 if (issue !== null) {
-  process.stderr.write(`launch radar: the model wrote a board the gate refuses: ${issue}\n`);
+  process.stderr.write(`token radar: the model wrote a board the gate refuses: ${issue}\n`);
   process.exit(1);
 }
 
@@ -70,28 +73,28 @@ function copyFiles(from: string, to: string): string[] {
   return copied;
 }
 
-const dash = copyFiles(join(here, 'dashboard'), join(out, 'dashboard'));
+const dashFiles = copyFiles(join(here, 'dashboard'), join(out, 'dashboard'));
 const shots = copyFiles(join(here, 'screenshots'), join(out, 'screenshots'));
 if (shots.length < 3) {
-  process.stderr.write(`launch radar: screenshots/ holds ${shots.length} image${shots.length === 1 ? '' : 's'}: hand in 3 or 4 — the board, a detail view, a filtered view and the Rising panel\n`);
+  process.stderr.write(`token radar: screenshots/ holds ${shots.length} image${shots.length === 1 ? '' : 's'}: hand in 3, the board, a detail view and a filtered view\n`);
   process.exit(1);
 }
 for (const name of shots) {
   if (!IMAGE_NAME.test(name)) {
-    process.stderr.write(`launch radar: screenshots/${name}: a name is letters, digits and . _ -, 1 to 128 characters\n`);
+    process.stderr.write(`token radar: screenshots/${name}: a name is letters, digits and . _ -, 1 to 128 characters\n`);
     process.exit(1);
   }
 }
 
 // The dossier is written last: the scorer rebuilds it from this /output and compares bytes.
-const dossierBytes = buildDossier(out, { text_max_bytes: TEXT_MAX_BYTES, screenshots: SCREENSHOT_CAPS, dashboard: { max_files: 400, max_bytes: 4_194_304 } });
-writeFileSync(join(out, 'dossier.json'), dossierBytes);
-// Surface the gate-relevant sizes in the run log: the dossier must stay under 1.5 MiB and
-// its text under the 64 KiB the judge reads whole.
-const dossierDoc = JSON.parse(Buffer.from(dossierBytes).toString('utf8'));
-process.stderr.write(`launch radar: dossier ${dossierBytes.length} bytes, text ${Buffer.byteLength(dossierDoc.text, 'utf8')} bytes\n`);
+writeFileSync(join(out, 'dossier.json'), buildDossier(out, { text_max_bytes: TEXT_MAX_BYTES, screenshots: SCREENSHOT_CAPS, dashboard: { max_files: 400, max_bytes: 4_194_304 } }));
 
+const f = radar.fitted;
 process.stdout.write(
-  `launch radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.live_size} live set aside, ${radar.rising.length} rising)\n` +
-    `launch radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (${dash.length} files), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
+  `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.excluded_size} set aside, ${radar.token_bearing_size} token-bearing)\n` +
+    `token radar: fitted on ${f.peers_fitted} peers (${f.peers_record_mcap} record a market cap, ${f.peers_dead_mcap} of them $0 or less and unfittable); ` +
+    `in-sample R2 ${f.in_sample_r2}; held-out: ${f.held_out.map((h) => `${h.name} R2 ${h.r2} MdAPE ${h.mdape}`).join('; ')}\n` +
+    `token radar: odds Weibull lambda ${f.odds_lambda} k ${f.odds_k} RMSE ${f.odds_rmse}; ` +
+    `coefficients intercept ${f.coefficients.intercept} log_tvl ${f.coefficients.log_tvl} change_7d ${f.coefficients.change_7d} age_days ${f.coefficients.age_days} log_chains ${f.coefficients.log_chains}\n` +
+    `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (${dashFiles.length} files), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
 );
