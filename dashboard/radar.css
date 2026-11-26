@@ -114,6 +114,8 @@ tbody tr:hover { background: var(--row); }
 tbody tr.clickable { cursor: pointer; }
 #rising td:last-child { white-space: normal; min-width: 260px; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
+/* radar-7: the bootstrap rank range shown small under the rank number in the board. */
+.rank-range { display: block; font-size: 11px; color: var(--dim); font-weight: 400; }
 .pos { color: var(--accent2); }
 .neg { color: var(--bad); }
 .verdict { font-weight: 700; font-size: 12px; padding: 2px 8px; border-radius: 20px; }
